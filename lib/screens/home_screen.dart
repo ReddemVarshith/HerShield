@@ -5,6 +5,7 @@ import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart';
 import 'package:send_message/send_message.dart';
+import '../services/background_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -91,6 +92,9 @@ class _HomeScreenState extends State<HomeScreen> {
       isServiceRunning = true;
     });
 
+    // Show persistent SOS notification when monitoring starts
+    await showPersistentSOSNotification();
+
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
           content:
@@ -110,6 +114,9 @@ class _HomeScreenState extends State<HomeScreen> {
       isServiceRunning = false;
     });
 
+    // Hide persistent SOS notification when monitoring stops
+    await hidePersistentSOSNotification();
+
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Emergency monitoring stopped')),
     );
@@ -126,104 +133,55 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    // Show confirmation dialog
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('🚨 EMERGENCY SOS'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Emergency call and SMS will be sent to:'),
-            const SizedBox(height: 8),
-            Text(
-              '$emergencyName ($emergencyPhone)',
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-              ),
+    try {
+      // Get current location
+      final position = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+      ).timeout(
+        const Duration(seconds: 10),
+        onTimeout: () async =>
+            await Geolocator.getLastKnownPosition() ??
+            Position(
+              latitude: 0,
+              longitude: 0,
+              timestamp: DateTime.now(),
+              accuracy: 0,
+              altitude: 0,
+              heading: 0,
+              speed: 0,
+              speedAccuracy: 0,
+              altitudeAccuracy: 0,
+              headingAccuracy: 0,
             ),
-            const SizedBox(height: 16),
-            const Text(
-              'This will:',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 4),
-            const Text('• Make an emergency call'),
-            const Text('• Send your location via SMS'),
-          ],
+      );
+
+      // Make emergency call
+      await FlutterPhoneDirectCaller.callNumber(emergencyPhone!);
+
+      // Send SMS with location
+      String message = '🚨 EMERGENCY SOS from Emergency App! '
+          'Location: https://maps.google.com/?q=${position.latitude},${position.longitude} '
+          'Lat: ${position.latitude}, Long: ${position.longitude}';
+
+      await sendSMS(
+        message: message,
+        recipients: [emergencyPhone!],
+        sendDirect: true,
+      );
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Emergency call and SMS sent to $emergencyName'),
+          backgroundColor: Colors.green,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-            ),
-            child: const Text(
-              'SEND SOS',
-              style: TextStyle(color: Colors.white),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      try {
-        // Get current location
-        final position = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high,
-        ).timeout(
-          const Duration(seconds: 10),
-          onTimeout: () async =>
-              await Geolocator.getLastKnownPosition() ??
-              Position(
-                latitude: 0,
-                longitude: 0,
-                timestamp: DateTime.now(),
-                accuracy: 0,
-                altitude: 0,
-                heading: 0,
-                speed: 0,
-                speedAccuracy: 0,
-                altitudeAccuracy: 0,
-                headingAccuracy: 0,
-              ),
-        );
-
-        // Make emergency call
-        await FlutterPhoneDirectCaller.callNumber(emergencyPhone!);
-
-        // Send SMS with location
-        String message = '🚨 EMERGENCY SOS from Emergency App! '
-            'Location: https://maps.google.com/?q=${position.latitude},${position.longitude} '
-            'Lat: ${position.latitude}, Long: ${position.longitude}';
-
-        await sendSMS(
-          message: message,
-          recipients: [emergencyPhone!],
-          sendDirect: true,
-        );
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Emergency call and SMS sent to $emergencyName'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      } catch (e) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error sending SOS: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+      );
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error sending SOS: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
@@ -295,183 +253,194 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('Emergency Alert App'),
         elevation: 0,
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Status card
-            Card(
-              color: isMonitoring ? Colors.green[50] : Colors.grey[50],
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    Icon(
-                      isMonitoring ? Icons.mic : Icons.mic_none,
-                      size: 48,
-                      color: isMonitoring ? Colors.green : Colors.grey,
+      body: Stack(
+        children: [
+          // Main content
+          SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Status card
+                Card(
+                  color: isMonitoring ? Colors.green[50] : Colors.grey[50],
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        Icon(
+                          isMonitoring ? Icons.mic : Icons.mic_none,
+                          size: 48,
+                          color: isMonitoring ? Colors.green : Colors.grey,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          isMonitoring
+                              ? 'Monitoring Active'
+                              : 'Monitoring Inactive',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: isMonitoring ? Colors.green : Colors.grey,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      isMonitoring
-                          ? 'Monitoring Active'
-                          : 'Monitoring Inactive',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: isMonitoring ? Colors.green : Colors.grey,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                // SOS Button - Made Bigger
+                SizedBox(
+                  width: double.infinity,
+                  height: 180, // Increased height
+                  child: ElevatedButton(
+                    onPressed: _triggerSOS,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20), // More rounded
+                      ),
+                      elevation: 12, // Higher elevation for prominence
+                      padding: const EdgeInsets.all(16), // More padding
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.emergency,
+                          size: 64, // Larger icon
+                          color: Colors.white,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'EMERGENCY SOS',
+                          style: const TextStyle(
+                            fontSize: 28, // Larger text
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Tap to send emergency alert',
+                          style: TextStyle(
+                            fontSize: 14, // Slightly larger subtitle
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                // Emergency contact display
+                if (emergencyName != null && emergencyPhone != null)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Emergency Contact',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.grey,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            emergencyName!,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            emergencyPhone!,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            // SOS Button
-            SizedBox(
-              width: double.infinity,
-              height: 120,
-              child: ElevatedButton(
-                onPressed: _triggerSOS,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.red,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
                   ),
-                  elevation: 8,
+                const SizedBox(height: 16),
+                // Add/Edit contact button
+                ElevatedButton(
+                  onPressed: _addEmergencyContact,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.blue,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  child: Text(
+                    emergencyName == null
+                        ? 'Add Emergency Contact'
+                        : 'Edit Contact',
+                    style: const TextStyle(fontSize: 16, color: Colors.white),
+                  ),
                 ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      Icons.emergency,
-                      size: 48,
+                const SizedBox(height: 24),
+                // Overlay assistant removed per request
+                const SizedBox.shrink(),
+                const SizedBox(height: 24),
+                // SOS notification appears automatically when monitoring starts
+                const SizedBox(height: 24),
+                // Start/Stop button
+                ElevatedButton(
+                  onPressed: isMonitoring ? _stopMonitoring : _startMonitoring,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: isMonitoring ? Colors.red : Colors.green,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                  ),
+                  child: Text(
+                    isMonitoring ? 'Stop Monitoring' : 'Start Monitoring',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
                       color: Colors.white,
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'EMERGENCY SOS',
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Tap to send emergency alert',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.white70,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            // Emergency contact display
-            if (emergencyName != null && emergencyPhone != null)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Emergency Contact',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: Colors.grey,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        emergencyName!,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        emergencyPhone!,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey,
-                        ),
-                      ),
-                    ],
                   ),
                 ),
-              ),
-            const SizedBox(height: 16),
-            // Add/Edit contact button
-            ElevatedButton(
-              onPressed: _addEmergencyContact,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.blue,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-              ),
-              child: Text(
-                emergencyName == null
-                    ? 'Add Emergency Contact'
-                    : 'Edit Contact',
-                style: const TextStyle(fontSize: 16, color: Colors.white),
-              ),
-            ),
-            const SizedBox(height: 24),
-            // Start/Stop button
-            ElevatedButton(
-              onPressed: isMonitoring ? _stopMonitoring : _startMonitoring,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: isMonitoring ? Colors.red : Colors.green,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-              ),
-              child: Text(
-                isMonitoring ? 'Stop Monitoring' : 'Start Monitoring',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-            const SizedBox(height: 32),
-            // Information section
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'How It Works',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
+                const SizedBox(height: 32),
+                // Information section
+                const Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'How It Works',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        SizedBox(height: 12),
+                        Text(
+                          '1. Add an emergency contact\n'
+                          '2. Tap "Start Monitoring" for activation of service\n'
+                          '3. Use the red SOS button for immediate emergency\n'
+        
+                          '4. When triggered the app will:\n'
+                          '   • Make an emergency call\n'
+                          '   • Send SMS with your location\n'
+        ,
+                          style: TextStyle(fontSize: 13, height: 1.6),
+                        ),
+                      ],
                     ),
-                    SizedBox(height: 12),
-                    Text(
-                      '1. Add an emergency contact\n'
-                      '2. Tap "Start Monitoring" for voice activation\n'
-                      '3. Use the red SOS button for immediate emergency\n'
-                      '4. The app will listen for keywords: "help", "emergency", "sos", "danger", "alert"\n'
-                      '5. When triggered (voice or SOS button), the app will:\n'
-                      '   • Make an emergency call\n'
-                      '   • Send SMS with your location\n'
-                      '6. Works even when phone is locked or app is in background',
-                      style: TextStyle(fontSize: 13, height: 1.6),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

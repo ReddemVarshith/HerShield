@@ -37,6 +37,12 @@ dependencies:
   cupertino_icons: ^1.0.2
   google_maps_flutter: ^2.5.0
 
+  # Shake detection
+  shake: ^3.0.0
+
+  # System overlay for floating assistant
+  flutter_overlay_window: ^0.4.3
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
